@@ -1,10 +1,12 @@
 import 'package:bett_box/common/common.dart';
 import 'package:bett_box/enum/enum.dart';
 import 'package:bett_box/models/common.dart';
+import 'package:bett_box/models/config.dart';
 import 'package:bett_box/models/profile.dart';
 import 'package:bett_box/models/widget.dart';
 import 'package:bett_box/providers/providers.dart';
 import 'package:bett_box/state.dart';
+import 'package:bett_box/views/proxies/common.dart';
 import 'package:bett_box/views/proxies/list.dart';
 import 'package:bett_box/views/proxies/providers.dart';
 import 'package:bett_box/widgets/widgets.dart';
@@ -15,11 +17,13 @@ import '../profiles/managed_options.dart' show showManagedOptions;
 import '../profiles/scripts.dart'
     show showGroupSwitchOptions, showScriptCustomOptions;
 import 'advanced_settings.dart';
-import 'setting.dart';
 import 'tab.dart';
 
 class ProxiesView extends ConsumerStatefulWidget {
-  const ProxiesView({super.key});
+  const ProxiesView({super.key, this.picker = false, this.initialGroup});
+
+  final bool picker;
+  final String? initialGroup;
 
   @override
   ConsumerState<ProxiesView> createState() => _ProxiesViewState();
@@ -28,179 +32,222 @@ class ProxiesView extends ConsumerStatefulWidget {
 class _ProxiesViewState extends ConsumerState<ProxiesView> {
   final GlobalKey<ProxiesTabViewState> _proxiesTabKey = GlobalKey();
   final GlobalKey<ProxiesListViewState> _proxiesListKey = GlobalKey();
-  bool _hasProviders = false;
-  bool _isTab = false;
+  late final _searchState = AppBarSearchState(onSearch: _onSearch);
 
-  List<Widget> _buildActions() {
-    final (autoStickyHeader, showHiddenItems, hideTimeoutProxies) = ref.watch(
-      proxiesStyleSettingProvider.select(
-        (state) => (
-          state.autoStickyHeader,
-          state.showHiddenItems,
-          state.hideTimeoutProxies,
-        ),
-      ),
-    );
-    final compatible = ref.watch(
-      currentProfileScriptProvider.select(
-        (script) => script?.compatible ?? false,
-      ),
-    );
-    final managed = ref.watch(
-      currentProfileProvider.select((p) => p?.isManaged ?? false),
-    );
-    final hasScriptCustom = managed || compatible;
-    final hasGroupCustom =
-        !hasScriptCustom && ref.read(currentProfileIdProvider) != null;
-    final hasCustom = hasScriptCustom || hasGroupCustom;
-    return [
-      if (_isTab)
-        IconButton(
+  PopupMenuItemData _choice<T>(
+    String label,
+    IconData icon,
+    Iterable<T> choices,
+    T current,
+    String Function(T) labelOf,
+    ValueChanged<T> select,
+  ) => PopupMenuItemData(
+    label: label,
+    icon: icon,
+    trailing: Text(labelOf(current)),
+    children: [
+      for (final choice in choices)
+        PopupMenuItemData(
+          icon: choice == current ? Icons.check : null,
+          label: labelOf(choice),
           onPressed: () {
-            _proxiesTabKey.currentState?.scrollToGroupSelected();
+            if (mounted && choice != current) select(choice);
           },
+        ),
+    ],
+  );
+
+  void _updateStyle(ProxiesStyle Function(ProxiesStyle) update) {
+    ref.read(proxiesStyleSettingProvider.notifier).updateState(update);
+  }
+
+  List<PopupMenuItemData> _menuItems(ProxiesStyle style, bool hasProviders) {
+    final l10n = appLocalizations;
+    return [
+      _choice(
+        l10n.style,
+        Icons.view_list,
+        ProxiesType.values,
+        style.type,
+        (type) => type == ProxiesType.tab ? l10n.tab : l10n.list,
+        (type) {
+          _updateStyle((value) => value.copyWith(type: type));
+          globalState.appController.applyListIconStyle();
+        },
+      ),
+      _choice(
+        l10n.sort,
+        Icons.sort,
+        ProxiesSortType.values,
+        style.sortType,
+        (sort) => switch (sort) {
+          ProxiesSortType.none => l10n.defaultText,
+          ProxiesSortType.delay => l10n.delay,
+          ProxiesSortType.name => l10n.name,
+        },
+        (sort) {
+          _updateStyle((value) => value.copyWith(sortType: sort));
+          ref.read(sortNumProvider.notifier).add();
+        },
+      ),
+      _choice(
+        l10n.layout,
+        Icons.dashboard_outlined,
+        ProxiesLayout.values,
+        style.layout,
+        (layout) => switch (layout) {
+          ProxiesLayout.loose => l10n.loose,
+          ProxiesLayout.standard => l10n.standard,
+          ProxiesLayout.tight => l10n.tight,
+        },
+        (layout) => _updateStyle((value) => value.copyWith(layout: layout)),
+      ),
+      _choice(
+        l10n.size,
+        Icons.text_fields,
+        ProxyCardType.values,
+        style.cardType,
+        (size) => switch (size) {
+          ProxyCardType.expand => l10n.expand,
+          ProxyCardType.shrink => l10n.shrink,
+          ProxyCardType.min => l10n.min,
+        },
+        (size) => _updateStyle((value) => value.copyWith(cardType: size)),
+      ),
+      if (style.type == ProxiesType.list)
+        _choice(
+          l10n.iconStyle,
+          Icons.image_outlined,
+          ProxiesIconStyle.values,
+          style.iconStyle,
+          (icon) => switch (icon) {
+            ProxiesIconStyle.standard => l10n.standard,
+            ProxiesIconStyle.none => l10n.noIcon,
+            ProxiesIconStyle.icon => l10n.onlyIcon,
+          },
+          (icon) => _updateStyle(
+            (value) =>
+                value.copyWith(iconStyle: icon, hasCustomizedStyle: true),
+          ),
+        ),
+      if (style.type == ProxiesType.list)
+        PopupMenuItemData(
+          icon: style.autoStickyHeader ? Icons.check : Icons.circle_outlined,
+          label: l10n.autoStickyHeader,
+          onPressed: () {
+            if (!mounted) return;
+            _updateStyle(
+              (value) =>
+                  value.copyWith(autoStickyHeader: !value.autoStickyHeader),
+            );
+          },
+        ),
+      PopupMenuItemData(
+        icon: style.showHiddenItems ? Icons.check : Icons.circle_outlined,
+        label: l10n.showHiddenItems,
+        onPressed: () {
+          if (!mounted) return;
+          _updateStyle(
+            (value) => value.copyWith(showHiddenItems: !value.showHiddenItems),
+          );
+        },
+      ),
+      PopupMenuItemData(
+        icon: style.hideTimeoutProxies ? Icons.check : Icons.circle_outlined,
+        label: l10n.hideTimeoutProxies,
+        onPressed: () {
+          if (!mounted) return;
+          _updateStyle(
+            (value) =>
+                value.copyWith(hideTimeoutProxies: !value.hideTimeoutProxies),
+          );
+          globalState.appController.addSortNum();
+        },
+      ),
+      if (hasProviders)
+        PopupMenuItemData(
+          icon: Icons.poll_outlined,
+          label: l10n.providers,
+          onPressed: () {
+            if (!mounted) return;
+            showExtend(
+              context,
+              builder: (_, type) => ProvidersView(type: type),
+            );
+          },
+        ),
+      PopupMenuItemData(
+        icon: Icons.settings_suggest,
+        label: l10n.advancedSettings,
+        onPressed: () {
+          if (!mounted) return;
+          showExtend(
+            context,
+            builder: (_, type) => AdaptiveSheetScaffold(
+              type: type,
+              title: l10n.advancedSettings,
+              body: const ProxiesAdvancedSettings(),
+            ),
+          );
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _buildActions(ProxiesStyle style, bool hasGroups) {
+    final isTab = style.type == ProxiesType.tab;
+    final delay = isTab && hasGroups ? _buildDelayAction() : null;
+    if (widget.picker) return [?delay];
+    final hasProfile = ref.watch(currentProfileIdProvider) != null;
+    final hasProviders = ref.watch(
+      providersProvider.select((items) => items.isNotEmpty),
+    );
+    return [
+      if (isTab && hasGroups)
+        IconButton(
+          onPressed: () => _proxiesTabKey.currentState?.scrollToGroupSelected(),
           tooltip: appLocalizations.locate,
           icon: const AppIcon(Icons.adjust, weight: 1),
         ),
-      if (hasCustom)
+      ?delay,
+      if (hasProfile)
         IconButton(
           onPressed: _handleCustomOptions,
           icon: const AppIcon(Icons.tune),
           tooltip: appLocalizations.custom,
         ),
-      CommonPopupBox(
-        targetBuilder: (open) {
-          return IconButton(
-            onPressed: () {
-              open(offset: const Offset(0, 20));
-            },
-            tooltip: appLocalizations.more,
-            icon: const AppIcon(Icons.more_vert),
-          );
-        },
-        popup: CommonPopupMenu(
-          items: [
-            PopupMenuItemData(
-              icon: Icons.tune,
-              label: appLocalizations.settings,
-              onPressed: () {
-                showSheet(
-                  context: context,
-                  props: SheetProps(isScrollControlled: true),
-                  builder: (_, type) {
-                    return AdaptiveSheetScaffold(
-                      type: type,
-                      body: const ProxiesSetting(),
-                      title: appLocalizations.settings,
-                    );
-                  },
-                );
-              },
-            ),
-            if (_hasProviders)
-              PopupMenuItemData(
-                icon: Icons.poll_outlined,
-                label: appLocalizations.providers,
-                onPressed: () {
-                  showExtend(
-                    context,
-                    builder: (_, type) {
-                      return ProvidersView(type: type);
-                    },
-                  );
-                },
-              ),
-            PopupMenuItemData(
-              icon: Icons.settings_suggest,
-              label: appLocalizations.advancedSettings,
-              onPressed: () {
-                showExtend(
-                  context,
-                  builder: (_, type) {
-                    return AdaptiveSheetScaffold(
-                      type: type,
-                      body: const ProxiesAdvancedSettings(),
-                      title: appLocalizations.advancedSettings,
-                    );
-                  },
-                );
-              },
-            ),
-            if (!_isTab)
-              PopupMenuItemData(
-                icon: autoStickyHeader
-                    ? Icons.check_circle_rounded
-                    : Icons.circle_outlined,
-                label: appLocalizations.autoStickyHeader,
-                onPressed: () {
-                  ref
-                      .read(proxiesStyleSettingProvider.notifier)
-                      .updateState(
-                        (state) =>
-                            state.copyWith(autoStickyHeader: !autoStickyHeader),
-                      );
-                },
-              ),
-            PopupMenuItemData(
-              icon: showHiddenItems
-                  ? Icons.check_circle_rounded
-                  : Icons.circle_outlined,
-              label: appLocalizations.showHiddenItems,
-              onPressed: () {
-                ref
-                    .read(proxiesStyleSettingProvider.notifier)
-                    .updateState(
-                      (state) =>
-                          state.copyWith(showHiddenItems: !showHiddenItems),
-                    );
-              },
-            ),
-            PopupMenuItemData(
-              icon: hideTimeoutProxies
-                  ? Icons.check_circle_rounded
-                  : Icons.circle_outlined,
-              label: appLocalizations.hideTimeoutProxies,
-              onPressed: () {
-                ref
-                    .read(proxiesStyleSettingProvider.notifier)
-                    .updateState(
-                      (state) => state.copyWith(
-                        hideTimeoutProxies: !hideTimeoutProxies,
-                      ),
-                    );
-                globalState.appController.addSortNum();
-              },
-            ),
-          ],
+      Builder(
+        builder: (buttonContext) => IconButton(
+          tooltip: appLocalizations.more,
+          icon: const AppIcon(Icons.more_vert),
+          onPressed: () {
+            final box = buttonContext.findRenderObject() as RenderBox;
+            showContextMenu(
+              context,
+              anchor: box.localToGlobal(Offset.zero) & box.size,
+              items: _menuItems(style, hasProviders),
+            );
+          },
         ),
       ),
     ];
   }
 
-  Widget? _buildFAB() {
-    if (!_isTab || globalState.isAndroidTV) return null;
-    return Consumer(
-      builder: (_, ref, _) {
-        final isMobileView = ref.watch(isMobileViewProvider);
-        final currentGroupName = ref.watch(
-          proxiesTabControllerStateProvider.select((state) => state.b),
-        );
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: isMobileView
-                ? getFloatingBottomBarFABReserveHeight(context)
-                : 0,
-          ),
-          child: DelayTestButton(
-            groupName: currentGroupName ?? '',
-            onClick: () async {
-              await _proxiesTabKey.currentState?.delayTestCurrentGroup();
-            },
-          ),
-        );
-      },
-    );
-  }
+  Widget _buildDelayAction() => AnimatedBuilder(
+    animation: delayTestCoordinator,
+    builder: (_, _) => IconButton(
+      tooltip: appLocalizations.startTest,
+      onPressed: delayTestCoordinator.isTesting
+          ? null
+          : () => _proxiesTabKey.currentState?.delayTestCurrentGroup(),
+      icon: delayTestCoordinator.isTesting
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const AppIcon(Icons.network_ping),
+    ),
+  );
 
   void _collapseAllGroups() {
     _proxiesListKey.currentState?.collapseAll();
@@ -228,74 +275,60 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   }
 
   @override
-  void initState() {
-    super.initState();
-    ref.listenManual(providersProvider.select((state) => state.isNotEmpty), (
-      prev,
-      next,
-    ) {
-      if (prev != next) {
-        setState(() {
-          _hasProviders = next;
-        });
-      }
-    }, fireImmediately: true);
-    ref.listenManual(
-      proxiesStyleSettingProvider.select(
-        (state) => state.type == ProxiesType.tab,
-      ),
-      (prev, next) {
-        if (prev != next) {
-          setState(() {
-            _isTab = next;
-          });
-        }
-      },
-      fireImmediately: true,
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final (proxiesType, autoStickyHeader) = ref.watch(
-      proxiesStyleSettingProvider.select(
-        (state) => (state.type, state.autoStickyHeader),
-      ),
-    );
+    final style = ref.watch(proxiesStyleSettingProvider);
     final hasGroups = ref.watch(
-      groupsProvider.select((state) => state.isNotEmpty),
-    );
-    final isDirect = ref.watch(
-      patchClashConfigProvider.select((state) => state.mode == Mode.direct),
+      currentGroupsStateProvider.select((state) => state.value.isNotEmpty),
     );
     ref.watch(appSettingProvider.select((state) => state.locale));
     return CommonScaffold(
-      floatingActionButton: _buildFAB(),
-      actions: _buildActions(),
+      leading: widget.picker
+          ? IconButton(
+              tooltip: appLocalizations.close,
+              icon: const AppIcon(Icons.close),
+              onPressed: () => Navigator.of(context).maybePop(),
+            )
+          : null,
+      actions: _buildActions(style, hasGroups),
       title: appLocalizations.proxies,
-      scrollEdgeFade: proxiesType == ProxiesType.list && !autoStickyHeader,
-      onAppBarDoubleTap: proxiesType == ProxiesType.list
+      titleWidget: hasGroups && style.type == ProxiesType.tab
+          ? GestureDetector(
+              onTap: () => _proxiesTabKey.currentState?.scrollToGroupSelected(
+                toggle: true,
+              ),
+              onLongPress: () => _proxiesTabKey.currentState
+                  ?.scrollCurrentGroupEdge(bottom: true),
+              child: Text(appLocalizations.proxies),
+            )
+          : null,
+      scrollEdgeFade: style.type == ProxiesType.list && !style.autoStickyHeader,
+      onAppBarDoubleTap: style.type == ProxiesType.list
           ? _collapseAllGroups
           : null,
-      searchState: AppBarSearchState(onSearch: _onSearch),
+      searchState: _searchState,
       body: switch (hasGroups) {
         false => NullStatus(
           label: appLocalizations.noProxy,
           icon: Icons.cloud_off_outlined,
           description: appLocalizations.noProxyDesc,
-          action: FilledButton.tonalIcon(
-            onPressed: globalState.appController.toProfiles,
-            icon: const AppIcon(Icons.add, size: 18),
-            label: Text(appLocalizations.addProfile),
+          action: widget.picker
+              ? null
+              : FilledButton.tonalIcon(
+                  onPressed: globalState.appController.toProfiles,
+                  icon: const AppIcon(Icons.add, size: 18),
+                  label: Text(appLocalizations.addProfile),
+                ),
+        ),
+        true => switch (style.type) {
+          ProxiesType.tab => ProxiesTabView(
+            key: _proxiesTabKey,
+            initialGroup: widget.initialGroup,
+            showTvDelayButton: false,
           ),
-        ),
-        true when isDirect => NullStatus(
-          label: appLocalizations.directModeNoProxy,
-          icon: Icons.cloud_off_outlined,
-        ),
-        true => switch (proxiesType) {
-          ProxiesType.tab => ProxiesTabView(key: _proxiesTabKey),
-          ProxiesType.list => ProxiesListView(key: _proxiesListKey),
+          ProxiesType.list => ProxiesListView(
+            key: _proxiesListKey,
+            initialGroup: widget.initialGroup,
+          ),
         },
       },
     );

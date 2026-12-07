@@ -25,6 +25,7 @@ import (
 	"github.com/metacubex/mihomo/transport/vless"
 	"github.com/metacubex/mihomo/transport/vless/encryption"
 	"github.com/metacubex/mihomo/transport/vmess"
+	"github.com/metacubex/mihomo/transport/x365"
 	"github.com/metacubex/mihomo/transport/xhttp"
 
 	"github.com/metacubex/http"
@@ -38,8 +39,9 @@ import (
 
 type Vless struct {
 	*Base
-	client *vless.Client
-	option *VlessOption
+	client     *vless.Client
+	x365Client *x365.Client
+	option     *VlessOption
 
 	encryption *encryption.ClientInstance
 
@@ -91,32 +93,32 @@ type VlessOption struct {
 }
 
 type XHTTPOptions struct {
-	Path                        string                 `proxy:"path,omitempty"`
-	Host                        string                 `proxy:"host,omitempty"`
-	Mode                        string                 `proxy:"mode,omitempty"`
-	Headers                     map[string]string      `proxy:"headers,omitempty"`
-	NoGRPCHeader                bool                   `proxy:"no-grpc-header,omitempty"`
-	XPaddingBytes               string                 `proxy:"x-padding-bytes,omitempty"`
-	XPaddingObfsMode            bool                   `proxy:"x-padding-obfs-mode,omitempty"`
-	XPaddingKey                 string                 `proxy:"x-padding-key,omitempty"`
-	XPaddingHeader              string                 `proxy:"x-padding-header,omitempty"`
-	XPaddingPlacement           string                 `proxy:"x-padding-placement,omitempty"`
-	XPaddingMethod              string                 `proxy:"x-padding-method,omitempty"`
-	UplinkHTTPMethod            string                 `proxy:"uplink-http-method,omitempty"`
-	SessionPlacement            string                 `proxy:"session-placement,omitempty"`
-	SessionKey                  string                 `proxy:"session-key,omitempty"`
-	SessionTable                string                 `proxy:"session-table,omitempty"`
-	SessionLength               string                 `proxy:"session-length,omitempty"`
-	SeqPlacement                string                 `proxy:"seq-placement,omitempty"`
-	SeqKey                      string                 `proxy:"seq-key,omitempty"`
-	UplinkDataPlacement         string                 `proxy:"uplink-data-placement,omitempty"`
-	UplinkDataKey               string                 `proxy:"uplink-data-key,omitempty"`
-	UplinkChunkSize             string                 `proxy:"uplink-chunk-size,omitempty"`
-	ScMaxEachPostBytes          string                 `proxy:"sc-max-each-post-bytes,omitempty"`
-	ScMinPostsIntervalMs        string                 `proxy:"sc-min-posts-interval-ms,omitempty"`
-	MaxReceiveBufferPerStream   int                    `proxy:"max-receive-buffer-per-stream,omitempty"`
-	ReuseSettings               *XHTTPReuseSettings    `proxy:"reuse-settings,omitempty"` // aka XMUX
-	DownloadSettings            *XHTTPDownloadSettings `proxy:"download-settings,omitempty"`
+	Path                      string                 `proxy:"path,omitempty"`
+	Host                      string                 `proxy:"host,omitempty"`
+	Mode                      string                 `proxy:"mode,omitempty"`
+	Headers                   map[string]string      `proxy:"headers,omitempty"`
+	NoGRPCHeader              bool                   `proxy:"no-grpc-header,omitempty"`
+	XPaddingBytes             string                 `proxy:"x-padding-bytes,omitempty"`
+	XPaddingObfsMode          bool                   `proxy:"x-padding-obfs-mode,omitempty"`
+	XPaddingKey               string                 `proxy:"x-padding-key,omitempty"`
+	XPaddingHeader            string                 `proxy:"x-padding-header,omitempty"`
+	XPaddingPlacement         string                 `proxy:"x-padding-placement,omitempty"`
+	XPaddingMethod            string                 `proxy:"x-padding-method,omitempty"`
+	UplinkHTTPMethod          string                 `proxy:"uplink-http-method,omitempty"`
+	SessionPlacement          string                 `proxy:"session-placement,omitempty"`
+	SessionKey                string                 `proxy:"session-key,omitempty"`
+	SessionTable              string                 `proxy:"session-table,omitempty"`
+	SessionLength             string                 `proxy:"session-length,omitempty"`
+	SeqPlacement              string                 `proxy:"seq-placement,omitempty"`
+	SeqKey                    string                 `proxy:"seq-key,omitempty"`
+	UplinkDataPlacement       string                 `proxy:"uplink-data-placement,omitempty"`
+	UplinkDataKey             string                 `proxy:"uplink-data-key,omitempty"`
+	UplinkChunkSize           string                 `proxy:"uplink-chunk-size,omitempty"`
+	ScMaxEachPostBytes        string                 `proxy:"sc-max-each-post-bytes,omitempty"`
+	ScMinPostsIntervalMs      string                 `proxy:"sc-min-posts-interval-ms,omitempty"`
+	MaxReceiveBufferPerStream int                    `proxy:"max-receive-buffer-per-stream,omitempty"`
+	ReuseSettings             *XHTTPReuseSettings    `proxy:"reuse-settings,omitempty"` // aka XMUX
+	DownloadSettings          *XHTTPDownloadSettings `proxy:"download-settings,omitempty"`
 }
 
 type XHTTPReuseSettings struct {
@@ -275,6 +277,13 @@ func (v *Vless) streamConnContext(ctx context.Context, c net.Conn, metadata *C.M
 		done := N.SetupContextForConn(ctx, c)
 		defer done(&err)
 	}
+	if v.x365Client != nil {
+		destination := M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort)
+		if metadata.NetWork == C.UDP {
+			return v.x365Client.PacketConn(c, destination)
+		}
+		return v.x365Client.StreamConn(c, destination)
+	}
 	if v.encryption != nil {
 		c, err = v.encryption.Handshake(c)
 		if err != nil {
@@ -369,6 +378,9 @@ func (v *Vless) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn
 
 // ListenPacketContext implements C.ProxyAdapter
 func (v *Vless) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
+	if v.x365Client != nil {
+		return v.listenX365Packet(ctx, metadata)
+	}
 	if err = v.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
 	}
@@ -462,6 +474,10 @@ func parseVlessAddr(metadata *C.Metadata, xudp bool) *vless.DstAddr {
 }
 
 func NewVless(option VlessOption) (*Vless, error) {
+	return newVless(option, nil)
+}
+
+func newVless(option VlessOption, x365Client *x365.Client) (*Vless, error) {
 	var addons *vless.Addons
 	if len(option.Flow) >= 16 {
 		option.Flow = option.Flow[:16]
@@ -473,22 +489,26 @@ func NewVless(option VlessOption) (*Vless, error) {
 		}
 	}
 
-	switch option.PacketEncoding {
-	case "packetaddr", "packet":
-		option.PacketAddr = true
-		option.XUDP = false
-	default: // https://github.com/XTLS/Xray-core/pull/1567#issuecomment-1407305458
-		if !option.PacketAddr {
-			option.XUDP = true
+	var client *vless.Client
+	var err error
+	if x365Client == nil {
+		switch option.PacketEncoding {
+		case "packetaddr", "packet":
+			option.PacketAddr = true
+			option.XUDP = false
+		default: // https://github.com/XTLS/Xray-core/pull/1567#issuecomment-1407305458
+			if !option.PacketAddr {
+				option.XUDP = true
+			}
 		}
-	}
-	if option.XUDP {
-		option.PacketAddr = false
-	}
+		if option.XUDP {
+			option.PacketAddr = false
+		}
 
-	client, err := vless.NewClient(option.UUID, addons)
-	if err != nil {
-		return nil, err
+		client, err = vless.NewClient(option.UUID, addons)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	v := &Vless{
@@ -505,8 +525,9 @@ func NewVless(option VlessOption) (*Vless, error) {
 			RoutingMark:  option.RoutingMark,
 			Prefer:       option.IPVersion,
 		}),
-		client: client,
-		option: &option,
+		client:     client,
+		x365Client: x365Client,
+		option:     &option,
 	}
 	v.dialer = option.NewDialer(v.DialOptions())
 

@@ -30,21 +30,26 @@ type ClientConfig struct {
 }
 
 type Client struct {
-	passwordSha256 []byte
-	tlsConfig      *vmess.TLSConfig
-	dialer         N.Dialer
-	server         M.Socksaddr
-	sessionClient  *session.Client
-	padding        atomic.Pointer[padding.PaddingFactory]
+	credential    [32]byte
+	tlsConfig     *vmess.TLSConfig
+	dialer        N.Dialer
+	server        M.Socksaddr
+	sessionClient *session.Client
+	padding       atomic.Pointer[padding.PaddingFactory]
 }
 
 func NewClient(ctx context.Context, config ClientConfig) *Client {
-	pw := sha256.Sum256([]byte(config.Password))
+	credential, ok := decodeShanlianPassword(config.Password)
+	if ok {
+		config.ClientMetadata = shanlianClientName
+	} else {
+		credential = sha256.Sum256([]byte(config.Password))
+	}
 	c := &Client{
-		passwordSha256: pw[:],
-		tlsConfig:      config.TLSConfig,
-		dialer:         config.Dialer,
-		server:         config.Server,
+		credential: credential,
+		tlsConfig:  config.TLSConfig,
+		dialer:     config.Dialer,
+		server:     config.Server,
 	}
 	// Initialize the padding state of this client
 	padding.UpdatePaddingScheme(padding.DefaultPaddingScheme, &c.padding)
@@ -74,7 +79,7 @@ func (c *Client) createOutboundTLSConnection(ctx context.Context) (net.Conn, err
 	b := buf.NewPacket()
 	defer b.Release()
 
-	b.Write(c.passwordSha256)
+	b.Write(c.credential[:])
 	var paddingLen int
 	if pad := c.padding.Load().GenerateRecordPayloadSizes(0); len(pad) > 0 {
 		paddingLen = pad[0]

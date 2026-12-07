@@ -17,6 +17,7 @@ import (
 	"github.com/metacubex/mihomo/transport/shadowtls"
 	obfs "github.com/metacubex/mihomo/transport/simple-obfs"
 	v2rayObfs "github.com/metacubex/mihomo/transport/v2ray-plugin"
+	"github.com/metacubex/mihomo/transport/viewturbo"
 
 	shadowsocks "github.com/metacubex/sing-shadowsocks2"
 	"github.com/metacubex/sing/common/bufio"
@@ -28,7 +29,8 @@ type ShadowSocks struct {
 	*Base
 	method shadowsocks.Method
 
-	option *ShadowSocksOption
+	option         *ShadowSocksOption
+	viewTurboToken string
 	// obfs
 	obfsMode        string
 	obfsOption      *simpleObfsOption
@@ -190,10 +192,14 @@ func (ss *ShadowSocks) StreamConnContext(ctx context.Context, c net.Conn, metada
 		useEarly = true
 	}
 	useEarly = useEarly || N.NeedHandshake(c)
-	if !useEarly {
-		if ctx.Done() != nil {
-			done := N.SetupContextForConn(ctx, c)
-			defer done(&err)
+	if ctx.Done() != nil && (!useEarly || ss.viewTurboToken != "") {
+		done := N.SetupContextForConn(ctx, c)
+		defer done(&err)
+	}
+	if ss.viewTurboToken != "" {
+		c, err = viewturbo.Open(c, ss.viewTurboToken)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if metadata.NetWork == C.UDP && ss.option.UDPOverTCP {
@@ -300,8 +306,16 @@ func (ss *ShadowSocks) Close() error {
 
 func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
+	token, marked, err := viewturbo.Token(option.Cipher, option.Password)
+	if err != nil {
+		return nil, err
+	}
+	password := option.Password
+	if marked {
+		password = viewturbo.InnerPassword
+	}
 	method, err := shadowsocks.CreateMethod(option.Cipher, shadowsocks.MethodOptions{
-		Password: option.Password,
+		Password: password,
 		TimeFunc: ntp.Now,
 	})
 	if err != nil {
@@ -512,6 +526,7 @@ func NewShadowSocks(option ShadowSocksOption) (*ShadowSocks, error) {
 		method: method,
 
 		option:          &option,
+		viewTurboToken:  token,
 		obfsMode:        obfsMode,
 		v2rayOption:     v2rayOption,
 		gostOption:      gostOption,

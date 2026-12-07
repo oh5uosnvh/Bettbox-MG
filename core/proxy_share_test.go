@@ -34,6 +34,27 @@ func expectShareFields(t *testing.T, got map[string]any, want map[string]any) {
 	}
 }
 
+func TestShareLinkMGExtensions(t *testing.T) {
+	for _, tc := range []struct {
+		kind   string
+		fields map[string]any
+	}{
+		{"x365", map[string]any{"uuid": "01234567-89ab-4cde-8123-456789abcdef", "network": "tcp"}},
+		{"xhttp", map[string]any{"password": "synthetic-key:0101", "cipher": "aes-128-ctr", "sess": strings.Repeat("12", 68)}},
+		{"ninja", map[string]any{"password": "synthetic", "method": "aes-128-gcm", "node-password": "synthetic"}},
+		{"trojan", map[string]any{"password": "synthetic#fastup", "mpw": "synthetic-补", "smux": map[string]any{"enabled": false}}},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			node := map[string]any{"type": tc.kind, "name": "测试 #1", "server": "example.invalid", "port": 443}
+			for k, v := range tc.fields {
+				node[k] = v
+			}
+			got := convertShareLink(t, node)
+			expectShareFields(t, got, node)
+		})
+	}
+}
+
 func TestShareLinkRoundTrip(t *testing.T) {
 	cases := []struct {
 		name    string

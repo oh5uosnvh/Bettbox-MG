@@ -14,7 +14,9 @@ import 'card.dart';
 import 'common.dart';
 
 class ProxiesListView extends StatefulWidget {
-  const ProxiesListView({super.key});
+  const ProxiesListView({super.key, this.initialGroup});
+
+  final String? initialGroup;
 
   @override
   State<ProxiesListView> createState() => ProxiesListViewState();
@@ -22,6 +24,8 @@ class ProxiesListView extends StatefulWidget {
 
 class ProxiesListViewState extends State<ProxiesListView> {
   final _groupsListKey = GlobalKey<_ProxyGroupsListState>();
+
+  bool _openedInitialGroup = false;
 
   void collapseAll() => _groupsListKey.currentState?.collapseAll();
 
@@ -41,6 +45,15 @@ class ProxiesListViewState extends State<ProxiesListView> {
           );
         }
 
+        final initial = widget.initialGroup;
+        if (!_openedInitialGroup &&
+            initial != null &&
+            state.groups.any((group) => group.name == initial)) {
+          _openedInitialGroup = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) groupLocator(initial)?.call();
+          });
+        }
         return _ProxyGroupsList(
           key: _groupsListKey,
           groups: state.groups,

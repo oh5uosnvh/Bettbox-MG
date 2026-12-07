@@ -15,11 +15,17 @@ import '../../models/common.dart';
 import 'card.dart';
 import 'common.dart';
 
-typedef ProxyGroupViewKeyMap =
-    Map<String, GlobalObjectKey<_ProxyGroupViewState>>;
+typedef ProxyGroupViewKeyMap = Map<String, GlobalKey<_ProxyGroupViewState>>;
 
 class ProxiesTabView extends ConsumerStatefulWidget {
-  const ProxiesTabView({super.key});
+  const ProxiesTabView({
+    super.key,
+    this.initialGroup,
+    this.showTvDelayButton = true,
+  });
+
+  final String? initialGroup;
+  final bool showTvDelayButton;
 
   static Map<String, PageStorageKey<String>> pageListStoreMap = {};
 
@@ -33,6 +39,7 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
   final _hasMoreButtonNotifier = ValueNotifier<bool>(false);
   final _moreMenuOpenNotifier = ValueNotifier<bool>(false);
   ProxyGroupViewKeyMap _keyMap = {};
+  bool _hasOpenedInitialGroup = false;
 
   @override
   void initState() {
@@ -43,7 +50,12 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
       }
       if (!stringListEquality.equals(prev?.a, next.a)) {
         _destroyTabController();
-        final index = next.a.indexWhere((item) => item == next.b);
+        final initial = _hasOpenedInitialGroup ? null : widget.initialGroup;
+        final initialIndex = next.a.indexOf(initial ?? '');
+        final index = initialIndex >= 0
+            ? initialIndex
+            : next.a.indexOf(next.b ?? '');
+        if (initialIndex >= 0) _hasOpenedInitialGroup = true;
         if (mounted) {
           setState(() {
             _updateTabController(next.a.length, index);
@@ -70,9 +82,22 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
     super.dispose();
   }
 
-  void scrollToGroupSelected() {
-    final currentGroupName = globalState.appController.getCurrentGroupName();
-    _keyMap[currentGroupName]?.currentState?.scrollToSelected();
+  String? get _selectedGroupName {
+    final index = _tabController?.index;
+    final groups = ref.read(proxiesTabControllerStateProvider).a;
+    return index == null || index >= groups.length ? null : groups[index];
+  }
+
+  void scrollCurrentGroupEdge({bool toggle = false, bool bottom = false}) {
+    _keyMap[_selectedGroupName]?.currentState?.scrollToEdge(
+      toggle: toggle,
+      bottom: bottom,
+    );
+  }
+
+  void scrollToGroupSelected({bool toggle = false}) {
+    final currentGroupName = _selectedGroupName;
+    _keyMap[currentGroupName]?.currentState?.scrollToSelected(toggle: toggle);
   }
 
   VoidCallback? groupLocator(String groupName) {
@@ -98,7 +123,7 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
   }
 
   Future<void> delayTestCurrentGroup() async {
-    final currentGroupName = globalState.appController.getCurrentGroupName();
+    final currentGroupName = _selectedGroupName;
     final currentState = _keyMap[currentGroupName]?.currentState;
     final currentGroups = globalState.appController.getCurrentGroups();
     final group = currentGroups.getGroup(currentGroupName ?? '');
@@ -292,7 +317,10 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
                 right: 0,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: [_buildDelayTestButton(), if (value) child!],
+                  children: [
+                    if (widget.showTvDelayButton) _buildDelayTestButton(),
+                    if (value) child!,
+                  ],
                 ),
               ),
             ],
@@ -363,7 +391,7 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
     final children = groups.map((group) {
       final key = _keyMap.putIfAbsent(
         group.name,
-        () => GlobalObjectKey<_ProxyGroupViewState>(group.name),
+        GlobalKey<_ProxyGroupViewState>.new,
       );
       keyMap[group.name] = key;
       return KeepScope(
@@ -463,19 +491,38 @@ class _ProxyGroupViewState extends ConsumerState<ProxyGroupView> {
     super.dispose();
   }
 
-  void scrollToSelected() {
-    if (!_controller.hasClients || _controller.position.maxScrollExtent == 0) {
+  void scrollToEdge({required bool toggle, required bool bottom}) {
+    if (!_controller.hasClients) return;
+    final position = _controller.position;
+    final target = bottom || (toggle && position.extentBefore < 1)
+        ? position.maxScrollExtent
+        : position.minScrollExtent;
+    _controller.animateTo(
+      target,
+      duration: kTabScrollDuration,
+      curve: Curves.easeOut,
+    );
+  }
+
+  void scrollToSelected({bool toggle = false}) {
+    if (!_controller.hasClients || !_controller.position.hasContentDimensions) {
       return;
     }
-    _controller.animateTo(
-      min(
+    final position = _controller.position;
+    final selectedOffset =
         8 +
-            getScrollToSelectedOffset(
-              groupName: widget.group.name,
-              proxies: proxies,
-            ),
-        _controller.position.maxScrollExtent,
-      ),
+        getScrollToSelectedOffset(
+          groupName: widget.group.name,
+          proxies: proxies,
+        );
+    final visible =
+        selectedOffset >= position.pixels &&
+        selectedOffset < position.pixels + position.viewportDimension;
+    final target = toggle && visible
+        ? position.minScrollExtent
+        : min(selectedOffset, position.maxScrollExtent);
+    _controller.animateTo(
+      target,
       duration: const Duration(milliseconds: 300),
       curve: Curves.easeIn,
     );

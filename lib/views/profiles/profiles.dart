@@ -21,8 +21,18 @@ import 'package:flutter_spinkit/flutter_spinkit.dart';
 import 'add_profile.dart';
 import 'nodes.dart';
 
+void showProfilesPicker(BuildContext context) {
+  showSheet<void>(
+    context: context,
+    props: const SheetProps(isScrollControlled: true, maxWidth: 480),
+    builder: (_, _) => const ProfilesView(picker: true),
+  );
+}
+
 class ProfilesView extends ConsumerStatefulWidget {
-  const ProfilesView({super.key});
+  const ProfilesView({super.key, this.picker = false});
+
+  final bool picker;
 
   @override
   ConsumerState<ProfilesView> createState() => _ProfilesViewState();
@@ -43,7 +53,46 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
     );
   }, growable: false);
 
-  Function? applyConfigDebounce;
+  final _profileScroll = ScrollController();
+  late final _searchState = AppBarSearchState(onSearch: _searchProfiles);
+  RegExp? _labelPattern;
+  bool _invalidPattern = false;
+  bool _searching = false;
+  bool _updatingProfiles = false;
+
+  void _searchProfiles(String query) {
+    RegExp? pattern;
+    var invalid = false;
+    if (query.isNotEmpty) {
+      try {
+        pattern = RegExp(query, caseSensitive: false, unicode: true);
+      } on FormatException {
+        invalid = true;
+      }
+    }
+    setState(() {
+      _searching = query.isNotEmpty;
+      _labelPattern = pattern;
+      _invalidPattern = invalid;
+    });
+    // Search swaps the grid's dataset; jump after the new layout is attached.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _profileScroll.hasClients) _profileScroll.jumpTo(0);
+    });
+  }
+
+  void _scrollProfiles({bool bottom = false}) {
+    if (!_profileScroll.hasClients) return;
+    final position = _profileScroll.position;
+    _profileScroll.animateTo(
+      bottom || position.extentBefore < 1
+          ? position.maxScrollExtent
+          : position.minScrollExtent,
+      duration: kTabScrollDuration,
+      curve: Curves.easeOut,
+    );
+  }
+
   final Set<String> _expanded = {};
   late final AnimationController _expandController = AnimationController(
     vsync: this,
@@ -117,6 +166,7 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
 
   @override
   void dispose() {
+    _profileScroll.dispose();
     _expandController.dispose();
     _flashController.dispose();
     super.dispose();
@@ -143,7 +193,9 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
       },
       groupValue: currentProfileId,
       onChanged: (profileId) {
-        ref.read(currentProfileIdProvider.notifier).value = profileId;
+        if (profileId != ref.read(currentProfileIdProvider)) {
+          ref.read(currentProfileIdProvider.notifier).value = profileId;
+        }
       },
     );
   }
@@ -158,7 +210,10 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
     for (final profile in profiles) {
       if (folded.contains(profile.id)) continue;
       final bundle = profile.bundle;
-      if (bundle == null || !bundle.collapsed || bundle.members.isEmpty) {
+      if (_searching ||
+          bundle == null ||
+          !bundle.collapsed ||
+          bundle.members.isEmpty) {
         items.add(
           GridItem(
             key: ValueKey(profile.id),
@@ -231,7 +286,9 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
   }
 
   Future<void> _updateProfiles() async {
-    final profiles = globalState.config.profiles;
+    if (_updatingProfiles) return;
+    _updatingProfiles = true;
+    final profiles = ref.read(profilesProvider);
     final messages = <String>[];
     final updateProfiles = profiles.map<Future<void>>((profile) async {
       if (profile.type != ProfileType.url) return;
@@ -245,8 +302,12 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
         );
       }
     });
-    await Future.wait(updateProfiles);
-    if (messages.isNotEmpty) {
+    try {
+      await Future.wait(updateProfiles);
+    } finally {
+      _updatingProfiles = false;
+    }
+    if (mounted && messages.isNotEmpty) {
       unawaited(
         globalState.showMessage(
           title: appLocalizations.tip,
@@ -280,7 +341,7 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
   }
 
   void _handleSort() {
-    final profiles = globalState.config.profiles;
+    final profiles = ref.read(profilesProvider);
     showSheet(
       context: context,
       builder: (_, type) {
@@ -290,7 +351,16 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
           items: profiles,
           keyOf: (profile) => profile.id,
           labelOf: (profile) => profile.label ?? profile.id,
-          onSave: globalState.appController.setProfiles,
+          onSave: (order) {
+            final latest = ref.read(profilesProvider);
+            final remaining = {
+              for (final profile in latest) profile.id: profile,
+            };
+            ref.read(profilesProvider.notifier).value = [
+              for (final profile in order) ?remaining.remove(profile.id),
+              ...remaining.values,
+            ];
+          },
         );
       },
     );
@@ -348,28 +418,20 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
           tooltip: appLocalizations.sort,
           icon: const AppIcon(Icons.sort),
         )
-      else
-        CommonPopupBox(
-          popup: CommonPopupMenu(
-            items: [
-              PopupMenuItemData(
-                icon: Icons.sync,
-                label: appLocalizations.syncAll,
-                onPressed: _updateProfiles,
-              ),
-              PopupMenuItemData(
-                icon: Icons.sort,
-                label: appLocalizations.sort,
-                onPressed: _handleSort,
-              ),
-            ],
-          ),
-          targetBuilder: (open) => IconButton(
-            onPressed: open,
-            tooltip: appLocalizations.more,
-            icon: const AppIcon(Icons.more_vert),
-          ),
+      else if (ref.watch(
+        profilesProvider.select((items) => items.isNotEmpty),
+      )) ...[
+        IconButton(
+          onPressed: _updateProfiles,
+          tooltip: appLocalizations.syncAll,
+          icon: const AppIcon(Icons.sync),
         ),
+        IconButton(
+          onPressed: _handleSort,
+          tooltip: appLocalizations.profilesSort,
+          icon: const AppIcon(Icons.sort),
+        ),
+      ],
     ];
   }
 
@@ -395,16 +457,37 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
   @override
   Widget build(BuildContext context) {
     ref.watch(appSettingProvider.select((state) => state.locale));
+    if (widget.picker) {
+      return CommonScaffold(
+        title: appLocalizations.profiles,
+        leading: IconButton(
+          tooltip: appLocalizations.close,
+          icon: const AppIcon(Icons.close),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        body: _buildProfiles(),
+      );
+    }
     final (:showNodes, :animate) = ref.watch(profilesSlideProvider);
     final nodesEmpty = ref.watch(
       nodesProvider.select((nodes) => nodes.isEmpty),
     );
     ref.listen(profilesSlideProvider, (prev, next) {
-      if (prev?.showNodes == next.showNodes || !next.animate) return;
+      if (prev?.showNodes == next.showNodes) return;
+      if (_searching) _searchProfiles('');
+      if (!next.animate) return;
       _flashController.forward(from: 0);
     });
     return CommonScaffold(
       title: showNodes ? appLocalizations.node : appLocalizations.profiles,
+      titleWidget: showNodes
+          ? null
+          : GestureDetector(
+              onTap: _scrollProfiles,
+              onLongPress: () => _scrollProfiles(bottom: true),
+              child: EmojiText(appLocalizations.profiles),
+            ),
+      searchState: showNodes ? null : _searchState,
       floatingActionButton: _buildFAB(),
       actions: _buildActions(),
       body: SlidePages(
@@ -422,14 +505,38 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
       builder: (_, ref) {
         final profilesSelectorState = ref.watch(profilesSelectorStateProvider);
         final isMobileView = ref.watch(isMobileViewProvider);
-        final profiles = profilesSelectorState.profiles;
+        final allProfiles = profilesSelectorState.profiles;
+        final pattern = _labelPattern;
+        final profiles = pattern == null
+            ? allProfiles
+            : allProfiles
+                  .where((item) => pattern.hasMatch(item.label ?? item.id))
+                  .toList();
+        if (_invalidPattern || (_searching && profiles.isEmpty)) {
+          return NullStatus(
+            label: _invalidPattern
+                ? appLocalizations.regexInvalid
+                : appLocalizations.noData,
+            icon: Icons.search_off,
+          );
+        }
         if (profiles.isEmpty) {
           return NullStatus(
             label: appLocalizations.nullProfileDesc,
             icon: Icons.description_outlined,
+            action: widget.picker
+                ? FilledButton.tonalIcon(
+                    onPressed: _handleShowAddExtendPage,
+                    icon: const AppIcon(Icons.add),
+                    label: Text(appLocalizations.addProfile),
+                  )
+                : null,
           );
         }
-        final folded = profiles.collapsedMemberIds;
+        // Matching members must be visible even when their bundle is folded.
+        final folded = _searching
+            ? const <String>{}
+            : profiles.collapsedMemberIds;
         final topLevel = profiles
             .where((profile) => !folded.contains(profile.id))
             .length;
@@ -451,8 +558,12 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
               right: 16,
               top: 16 + rise,
               bottom:
-                  (topLevel % columns == 0 ? 88 : 16) +
-                  (isMobileView
+                  (widget.picker
+                      ? 16
+                      : topLevel % columns == 0
+                      ? 88
+                      : 16) +
+                  (!widget.picker && isMobileView
                       ? getFloatingBottomBarReserveHeight(context)
                       : 0),
             );
@@ -460,7 +571,8 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
               alignment: Alignment.topCenter,
               child: columns == 1
                   ? ListView.separated(
-                      key: profilesStoreKey,
+                      key: widget.picker ? null : profilesStoreKey,
+                      controller: _profileScroll,
                       padding: padding,
                       itemCount: items.length,
                       itemBuilder: (_, index) => KeyedSubtree(
@@ -470,7 +582,8 @@ class _ProfilesViewState extends ConsumerState<ProfilesView>
                       separatorBuilder: (_, _) => const SizedBox(height: 14),
                     )
                   : SingleChildScrollView(
-                      key: profilesStoreKey,
+                      key: widget.picker ? null : profilesStoreKey,
+                      controller: _profileScroll,
                       padding: padding,
                       child: Grid(
                         rowAligned: true,

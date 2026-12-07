@@ -33,6 +33,38 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 		}
 
 		scheme = strings.ToLower(scheme)
+		if scheme == "vless" || scheme == "x365" {
+			line = escapeX365Credential(line, body)
+		}
+		if strings.Contains(line, "_clash_opts") || scheme == "xhttp" || scheme == "heysocks" || scheme == "ninja" {
+			u, err := url.Parse(line)
+			if err != nil {
+				continue
+			}
+			var node map[string]any
+			if vals, ok := u.Query()["_clash_opts"]; ok {
+				node = mgEnvelope(u, scheme, vals)
+				if node == nil {
+					continue
+				}
+			} else if scheme == "xhttp" || scheme == "heysocks" || scheme == "ninja" {
+				if scheme != "ninja" {
+					node = blackstoneURI(u)
+				}
+				if node == nil {
+					continue
+				}
+			}
+			if node != nil {
+				name, _ := node["name"].(string)
+				if name == "" {
+					name = u.Host
+				}
+				node["name"] = uniqueName(names, name)
+				proxies = append(proxies, node)
+				continue
+			}
+		}
 		switch scheme {
 		case "hysteria":
 			urlHysteria, err := url.Parse(line)
@@ -221,9 +253,12 @@ func ConvertsV2Ray(buf []byte) ([]map[string]any, error) {
 				trojan["fingerprint"] = pcs
 			}
 
+			if !applyMGTrojanQuery(trojan, query) {
+				continue
+			}
 			proxies = append(proxies, trojan)
 
-		case "vless":
+		case "vless", "x365":
 			urlVLess, err := url.Parse(line)
 			if err != nil {
 				continue

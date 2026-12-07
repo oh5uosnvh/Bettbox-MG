@@ -92,6 +92,9 @@ func (t *AnyTLS) Close() error {
 }
 
 func NewAnyTLS(option AnyTLSOption) (*AnyTLS, error) {
+	if option.ClientFingerprint == "" && anytls.IsShanlianPassword(option.Password) {
+		option.ClientFingerprint = "chrome"
+	}
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	outbound := &AnyTLS{
 		Base: NewBase(BaseOption{

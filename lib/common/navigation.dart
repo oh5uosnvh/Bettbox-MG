@@ -20,17 +20,15 @@ class Navigation {
         builder: (_) =>
             DashboardView(key: const GlobalObjectKey(PageLabel.dashboard)),
       ),
-      NavigationItem(
-        icon: const Icon(Icons.explore),
-        label: PageLabel.proxies,
-        builder: (_) => ProviderScope(
-          overrides: [queryProvider.overrideWith(() => Query())],
-          child: ProxiesView(key: const GlobalObjectKey(PageLabel.proxies)),
+      if (hasProxies)
+        NavigationItem(
+          icon: const Icon(Icons.explore),
+          label: PageLabel.proxies,
+          builder: (_) => ProviderScope(
+            overrides: [queryProvider.overrideWith(Query.new)],
+            child: ProxiesView(key: const GlobalObjectKey(PageLabel.proxies)),
+          ),
         ),
-        modes: hasProxies
-            ? [NavigationItemMode.mobile, NavigationItemMode.desktop]
-            : [],
-      ),
       NavigationItem(
         icon: const Icon(Icons.folder_shared),
         label: PageLabel.profiles,

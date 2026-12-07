@@ -278,6 +278,27 @@ func shareURL(scheme string, user *url.Userinfo, host string, query url.Values, 
 	return link.String() + "#" + shareFragment(name)
 }
 
+func mgShareLink(m shareMapping) string {
+	body := make(map[string]any, len(m)+1)
+	for key, value := range m {
+		body[key] = value
+	}
+	scheme := strings.ToLower(m.str("type"))
+	body["type"] = scheme
+	if scheme == "trojan" && body["mpw"] == nil && body["npw"] == nil {
+		body["mpw"] = ""
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return ""
+	}
+	encoded := base64.RawURLEncoding.EncodeToString(payload)
+	if len(encoded) > 256*1024 {
+		return ""
+	}
+	return shareURL(scheme, nil, m.hostPort(), url.Values{"_clash_opts": {encoded}}, m.str("name"))
+}
+
 func proxyShareLink(mapping map[string]any) string {
 	m := shareMapping(mapping)
 	if m.str("server") == "" {
@@ -290,9 +311,17 @@ func proxyShareLink(mapping map[string]any) string {
 		return ssrShareLink(m)
 	case "vmess":
 		return vmessShareLink(m)
+	case "x365", "xhttp", "ninja":
+		return mgShareLink(m)
 	case "vless":
+		if strings.EqualFold(m.str("network"), "xhttp") && strings.HasSuffix(strings.ToLower(m.str("uuid")), "#x365") {
+			return mgShareLink(m)
+		}
 		return vlessShareLink(m)
 	case "trojan":
+		if strings.HasSuffix(strings.ToLower(m.str("password")), "#fastup") {
+			return mgShareLink(m)
+		}
 		return trojanShareLink(m)
 	case "hysteria":
 		return hysteriaShareLink(m)

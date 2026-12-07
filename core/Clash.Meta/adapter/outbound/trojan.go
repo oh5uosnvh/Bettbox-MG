@@ -65,6 +65,7 @@ type TrojanOption struct {
 	GrpcOpts          GrpcOptions      `proxy:"grpc-opts,omitempty"`
 	WSOpts            WSOptions        `proxy:"ws-opts,omitempty"`
 	SSOpts            TrojanSSOption   `proxy:"ss-opts,omitempty"`
+	Mpw               string           `proxy:"mpw,omitempty"`
 	ClientFingerprint string           `proxy:"client-fingerprint,omitempty"`
 }
 
@@ -282,6 +283,13 @@ func (t *Trojan) Close() error {
 
 func NewTrojan(option TrojanOption) (*Trojan, error) {
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
+	password := option.Password
+	if HasFastUPSuffix(password) {
+		password = FastUPKey(password[:len(password)-len(fastupSuffix)], option.Mpw)
+		if option.ClientFingerprint == "" {
+			option.ClientFingerprint = "chrome"
+		}
+	}
 
 	if option.SNI == "" {
 		option.SNI = option.Server
@@ -301,7 +309,7 @@ func NewTrojan(option TrojanOption) (*Trojan, error) {
 			Prefer:       option.IPVersion,
 		}),
 		option:      &option,
-		hexPassword: trojan.Key(option.Password),
+		hexPassword: trojan.Key(password),
 	}
 	t.dialer = option.NewDialer(t.DialOptions())
 

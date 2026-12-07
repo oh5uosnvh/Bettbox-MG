@@ -25,6 +25,22 @@ void main() {
     );
   });
 
+  test('代理页在直连、全局、规则下列出正确分组', () {
+    const groups = [
+      Group(name: 'GLOBAL', type: GroupType.Selector),
+      Group(name: '常用', type: GroupType.Selector),
+      Group(name: '隐藏', type: GroupType.Selector, hidden: true),
+    ];
+    Iterable<String> visible(Mode mode) => getVisibleGroups(
+      mode: mode,
+      groups: groups,
+      showHiddenItems: false,
+    ).map((group) => group.name);
+    expect(visible(Mode.direct), isEmpty);
+    expect(visible(Mode.global), ['GLOBAL', '常用', '隐藏']);
+    expect(visible(Mode.rule), ['GLOBAL', '常用']);
+  });
+
   group('sortProxies', () {
     final proxies = [
       _proxy('c'),

@@ -21,16 +21,12 @@ List<Group> getVisibleGroups({
   required List<Group> groups,
   required bool showHiddenItems,
 }) {
-  final modeGroups = switch (mode) {
+  return switch (mode) {
     Mode.direct => const <Group>[],
-    Mode.global => groups,
-    Mode.rule =>
-      groups.where((group) => group.name != GroupName.GLOBAL.name).toList(),
+    Mode.global => groups.toList(),
+    Mode.rule when showHiddenItems => groups.toList(),
+    Mode.rule => groups.where((group) => group.hidden != true).toList(),
   };
-  if (showHiddenItems) {
-    return modeGroups.toList();
-  }
-  return modeGroups.where((group) => group.hidden != true).toList();
 }
 
 @riverpod
@@ -99,8 +95,13 @@ GroupsState currentGroupsState(Ref ref) {
 NavigationItemsState navigationItemsState(Ref ref) {
   ref.watch(appSettingProvider.select((state) => state.locale));
   final openLogs = ref.watch(appSettingProvider).openLogs;
+  final hasProxies = ref.watch(initProvider)
+      ? ref.watch(
+          currentGroupsStateProvider.select((state) => state.value.isNotEmpty),
+        )
+      : ref.watch(profilesProvider.select((profiles) => profiles.isNotEmpty));
   return NavigationItemsState(
-    value: navigation.getItems(openLogs: openLogs, hasProxies: true),
+    value: navigation.getItems(openLogs: openLogs, hasProxies: hasProxies),
   );
 }
 

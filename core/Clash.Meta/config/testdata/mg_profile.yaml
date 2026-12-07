@@ -1,0 +1,115 @@
+mixed-port: 17891
+allow-lan: false
+mode: rule
+proxies:
+  - name: MG-X365
+    type: vless
+    server: 192.0.2.10
+    port: 443
+    uuid: '01234567-89ab-4cde-8123-456789abcdef#X365'
+    network: xhttp
+    xhttp-opts:
+      host: fixture.invalid
+      path: /fixture
+      mode: stream-one
+  - name: MG-Blackstone-Session
+    type: xhttp
+    server: 192.0.2.11
+    port: 443
+    cipher: aes-128-ctr
+    password: 'fixture-key:0101'
+    sess: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243'
+  - name: MG-Blackstone-FakeNet
+    type: xhttp
+    server: 192.0.2.12
+    port: 443
+    cipher: aes-128-ctr
+    password: 'fixture-key:0102'
+    fake-net:
+      tcp: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40414243'
+  - name: MG-ViewTurbo
+    type: ss
+    server: 192.0.2.13
+    port: 8388
+    cipher: chacha20-ietf-poly1305
+    password: 'fixture-password#VT'
+  - name: MG-Shanlian
+    type: anytls
+    server: 192.0.2.14
+    port: 443
+    password: '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f#SL'
+    sni: fixture.invalid
+  - name: MG-Fastup
+    type: trojan
+    server: 192.0.2.15
+    port: 443
+    password: 'fixture-trojan-password#fastup'
+    mpw: fixture-mpw
+    sni: fixture.invalid
+  - name: MG-Ninja
+    type: ninja
+    server: 192.0.2.16
+    port: 443
+    network: tcp
+    tls: true
+    servername: fixture.invalid
+    client-fingerprint: chrome
+    udp: true
+    method: aes-128-gcm
+    password: fixture-ninja-password
+    node_password: fixture-node-password
+    pass: true
+    pass-opts:
+      method: aes-128-gcm
+      password: fixture-pass-password
+      padding_mode: min
+      padding_min: 8
+      padding_random_max: 32
+  - name: Stock-SS
+    type: ss
+    server: 198.51.100.10
+    port: 8388
+    cipher: chacha20-ietf-poly1305
+    password: fixture-password
+  - name: Stock-AnyTLS
+    type: anytls
+    server: 198.51.100.11
+    port: 443
+    password: fixture-anytls-password
+    sni: fixture.invalid
+  - name: Stock-Trojan
+    type: trojan
+    server: 198.51.100.12
+    port: 443
+    password: fixture-trojan-password
+    mpw: fixture-unused-mpw
+    sni: fixture.invalid
+  - name: Stock-VLESS-XHTTP
+    type: vless
+    server: 198.51.100.13
+    port: 443
+    uuid: '01234567-89ab-4cde-8123-456789abcdef'
+    network: xhttp
+    xhttp-opts:
+      host: fixture.invalid
+      path: /fixture
+      mode: stream-one
+proxy-groups:
+  - name: Fixture-Select
+    type: select
+    proxies:
+      - MG-X365
+      - MG-Blackstone-Session
+      - MG-Blackstone-FakeNet
+      - MG-ViewTurbo
+      - MG-Shanlian
+      - MG-Fastup
+      - MG-Ninja
+      - Stock-SS
+      - Stock-AnyTLS
+      - Stock-Trojan
+      - Stock-VLESS-XHTTP
+      - DIRECT
+rules:
+  - DOMAIN,fixture.invalid,Fixture-Select
+  - MATCH,DIRECT

@@ -2,6 +2,7 @@ package adapter
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/structure"
@@ -23,9 +24,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	}
 
 	var (
-		proxy outbound.ProxyAdapter
-		err   error
+		proxy  outbound.ProxyAdapter
+		err    error
+		fastup bool
 	)
+	if uuid, _ := mapping["uuid"].(string); proxyType == "vless" && strings.HasSuffix(strings.ToLower(uuid), "#x365") {
+		proxyType = "x365"
+	}
 	switch proxyType {
 	case "ss":
 		ssOption := &outbound.ShadowSocksOption{BasicOption: basicOption}
@@ -69,6 +74,21 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			break
 		}
 		proxy, err = outbound.NewVless(*vlessOption)
+	case "x365":
+		o := &outbound.X365Option{BasicOption: basicOption}
+		if err = decoder.Decode(mapping, o); err == nil {
+			proxy, err = outbound.NewX365(*o)
+		}
+	case "xhttp":
+		o := &outbound.XHTTPOption{BasicOption: basicOption}
+		if err = decoder.Decode(mapping, o); err == nil {
+			proxy, err = outbound.NewXHTTP(*o)
+		}
+	case "ninja":
+		o := &outbound.NinjaOption{BasicOption: basicOption}
+		if err = decoder.Decode(mapping, o); err == nil {
+			proxy, err = outbound.NewNinja(*o)
+		}
 	case "snell":
 		snellOption := &outbound.SnellOption{BasicOption: basicOption}
 		err = decoder.Decode(mapping, snellOption)
@@ -82,6 +102,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		if err != nil {
 			break
 		}
+		fastup = outbound.HasFastUPSuffix(trojanOption.Password)
 		proxy, err = outbound.NewTrojan(*trojanOption)
 	case "hysteria":
 		hyOption := &outbound.HysteriaOption{BasicOption: basicOption}
@@ -232,7 +253,7 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 	}
 	proxy = outbound.NewOverlayAdapter(proxy)
 
-	if muxMapping, muxExist := mapping["smux"].(map[string]any); muxExist {
+	if muxMapping, muxExist := mapping["smux"].(map[string]any); muxExist && proxyType != "ninja" {
 		muxOption := &outbound.SingMuxOption{}
 		if err := decoder.Decode(muxMapping, muxOption); err != nil {
 			_ = proxy.Close()
@@ -246,6 +267,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			}
 			proxy = wrapped
 		}
+	} else if fastup {
+		wrapped, err := outbound.NewSingMux(outbound.SingMuxOption{Enabled: true, Protocol: "h2mux"}, proxy)
+		if err != nil {
+			_ = proxy.Close()
+			return nil, err
+		}
+		proxy = wrapped
 	}
 
 	proxy = outbound.NewAutoCloseProxyAdapter(proxy)
