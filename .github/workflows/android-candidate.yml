@@ -67,11 +67,10 @@ jobs:
           apk="candidate/Bettbox-MG-arm64-${GITHUB_SHA:0:8}.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$apk"
           "$ANDROID_BUILD_TOOLS/aapt2" dump badging "$apk" > candidate/badging.txt
-          rg -q "^package: name='com.appshub.bettbox.mg' versionCode='$code'" candidate/badging.txt
+          python3 -c 'import pathlib, sys; line = pathlib.Path("candidate/badging.txt").read_text().splitlines()[0]; assert line.startswith("package: name=\x27com.appshub.bettbox.mg\x27 versionCode=\x27" + sys.argv[1] + "\x27"), line' "$code"
           "$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > candidate/signature.txt
           unzip -Z1 "$apk" > candidate/apk-entries.txt
-          rg -q '^lib/arm64-v8a/libmeta\.so$' candidate/apk-entries.txt
-          rg -q '^lib/arm64-v8a/.*sqlite3.*\.so$' candidate/apk-entries.txt
+          python3 -c 'import pathlib; libs = pathlib.Path("candidate/apk-entries.txt").read_text().splitlines(); assert "lib/arm64-v8a/libmeta.so" in libs, "Missing arm64 Mihomo"; assert any(p.startswith("lib/arm64-v8a/") and "sqlite3" in p and p.endswith(".so") for p in libs), "Missing arm64 SQLite"'
           printf 'commit=%s\nversion=%s\nversionCode=%s\n' "$GITHUB_SHA" "$version-mg.$GITHUB_RUN_NUMBER" "$code" > candidate/build-info.txt
           (cd candidate && sha256sum ./*.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
