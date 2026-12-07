@@ -14,6 +14,7 @@ val mStorePassword: String? = localProperties.getProperty("storePassword")
 val mKeyAlias: String? = localProperties.getProperty("keyAlias")
 val mKeyPassword: String? = localProperties.getProperty("keyPassword")
 val isRelease = mStoreFile.exists() && mStorePassword != null && mKeyAlias != null && mKeyPassword != null
+val isMgCandidate = providers.environmentVariable("BETTBOX_MG_CANDIDATE").orNull == "1"
 
 android {
     namespace = "com.appshub.bettbox"
@@ -26,11 +27,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = if (providers.environmentVariable("BETTBOX_MG_CANDIDATE").orNull == "1") {
-            "com.appshub.bettbox.mg"
-        } else {
-            "com.appshub.bettbox"
-        }
+        applicationId = if (isMgCandidate) "com.appshub.bettbox.mg" else "com.appshub.bettbox"
+        manifestPlaceholders["bettboxApplicationLabel"] = if (isMgCandidate) "Bettbox MG" else "Bettbox"
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode

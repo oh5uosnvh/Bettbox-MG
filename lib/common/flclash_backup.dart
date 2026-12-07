@@ -125,10 +125,10 @@ Uint8List? _rawYaml(Archive archive, String id, {required bool legacy}) {
   if (entry != null && alternate != null) _invalid();
   final bytes = (entry ?? alternate)?.content;
   if (bytes != null) {
-    final text = utf8.decode(bytes);
-    if (!text.startsWith('-----BEGIN AGE ENCRYPTED FILE-----') &&
-        loadYaml(text) is! Map)
-      _invalid();
+    // Backup import stores the original profile, it does not activate it.
+    // Use Mihomo's YAML parser on activation; a second YAML implementation
+    // here can reject documents that the native core accepts.
+    if (utf8.decode(bytes).trim().isEmpty) _invalid('Empty FlClash profile.');
   }
   return bytes;
 }

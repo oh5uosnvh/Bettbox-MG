@@ -222,6 +222,32 @@ void main() {
     expect(() => readFlClashBackup(decoded(absent)), throwsFormatException);
   });
 
+  test('restores tagged YAML byte for byte without activating it', () {
+    const yaml = 'proxies: []\r\ncustom-note: !example tagged\r\n';
+    final backup = readFlClashBackup(
+      decoded(
+        zipEntries({
+          'config.json': jsonEncode({
+            'proxiesStyle': {},
+            'profiles': [
+              {'id': 'profile', 'label': 'Fixture'},
+            ],
+          }),
+          'profiles/profile.yaml': yaml,
+        }),
+      ),
+    )!;
+    final installation = FlClashInstall.stage(backup, dir, [], () => 'new');
+    try {
+      expect(
+        File(p.join(dir.path, 'profile.yaml')).readAsBytesSync(),
+        utf8.encode(yaml),
+      );
+    } finally {
+      installation.rollback();
+    }
+  });
+
   test('legacy JSON mapping keeps labels, UA, usage and selection', () {
     final backup = readFlClashBackup(
       decoded(

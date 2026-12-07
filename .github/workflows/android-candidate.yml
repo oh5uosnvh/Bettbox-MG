@@ -68,6 +68,7 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk "$apk"
           "$ANDROID_BUILD_TOOLS/aapt2" dump badging "$apk" > candidate/badging.txt
           python3 -c 'import pathlib, sys; line = pathlib.Path("candidate/badging.txt").read_text().splitlines()[0]; assert line.startswith("package: name=\x27com.appshub.bettbox.mg\x27 versionCode=\x27" + sys.argv[1] + "\x27"), line' "$code"
+          python3 -c 'from pathlib import Path; assert any(l == "application-label:\x27Bettbox MG\x27" for l in Path("candidate/badging.txt").read_text().splitlines()), "Missing distinct MG launcher label"'
           "$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > candidate/signature.txt
           unzip -Z1 "$apk" > candidate/apk-entries.txt
           python3 -c 'import pathlib; libs = pathlib.Path("candidate/apk-entries.txt").read_text().splitlines(); assert "lib/arm64-v8a/libmeta.so" in libs, "Missing arm64 Mihomo"; assert any(p.startswith("lib/arm64-v8a/") and "sqlite3" in p and p.endswith(".so") for p in libs), "Missing arm64 SQLite"'
