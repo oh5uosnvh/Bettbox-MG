@@ -39,6 +39,15 @@ Future<void> restoreBackupFiles(
     if (!profile.isFile || normalizedName.endsWith('/')) continue;
     final targetPath = canonicalize(join(homeDirPath, normalizedName));
     if (!isWithin(canonicalHome, targetPath)) continue;
+    // Do not write through links already present in the local data tree.
+    var current = homeDirPath;
+    for (final part in normalizedName.split('/')) {
+      current = join(current, part);
+      if (await FileSystemEntity.type(current, followLinks: false) ==
+          FileSystemEntityType.link) {
+        throw const FormatException('Unsafe backup destination.');
+      }
+    }
     final file = File(targetPath);
     await file.create(recursive: true);
     await file.writeAsBytes(profile.content);
@@ -59,23 +68,82 @@ bool isValidBackupPassword(String password) {
   InputStream input,
   String? password,
 ) {
-  final decoder = ZipDecoder();
-  final archive = decoder.decodeStream(input, password: password);
-  final encrypted = decoder.directory.fileHeaders.any(
-    (header) => header.generalPurposeBitFlag & 0x1 != 0,
-  );
-  if (encrypted && password == null) {
-    throw const BackupPasswordException(wrong: false);
+  const maxBytes = 256 * 1024 * 1024;
+  if (input.length > maxBytes) {
+    throw const FormatException('Backup ZIP is too large.');
   }
-  final result = Archive();
-  for (final file in archive.files) {
-    if (!file.isFile) continue;
-    try {
-      result.addFile(ArchiveFile.bytes(file.name, file.content));
-    } catch (_) {
-      if (encrypted) throw const BackupPasswordException(wrong: true);
-      rethrow;
+  final names = <String>{};
+  var expandedSize = 0;
+  var encrypted = false;
+  try {
+    // Check before ZipDecoder deduplicates entries or reads symlink bodies.
+    for (final header in ZipDirectory().headers(
+      input,
+      verify: true,
+      files: false,
+    )) {
+      final mode = header.externalFileAttributes >> 16 & 0xf000;
+      if (!names.add(_safeEntryName(header.filename).toLowerCase()) ||
+          (header.versionMadeBy >> 8 == 3 &&
+              !const {0, 0x4000, 0x8000}.contains(mode))) {
+        throw const FormatException('Duplicate or unsafe backup ZIP entry.');
+      }
+      expandedSize += header.uncompressedSize;
+      if (header.uncompressedSize < 0 ||
+          expandedSize > maxBytes ||
+          names.length > 20000) {
+        throw const FormatException('Backup ZIP exceeds extraction limits.');
+      }
+      encrypted |= header.generalPurposeBitFlag & 1 != 0;
     }
+    if (encrypted && (password == null || password.isEmpty)) {
+      throw const BackupPasswordException(wrong: false);
+    }
+    final archive = ZipDecoder().decodeStream(
+      input,
+      password: password,
+      verify: true,
+    );
+    final result = Archive();
+    for (final file in archive.files) {
+      final name = _safeEntryName(file.name);
+      if (!names.remove(name.toLowerCase()) || file.symbolicLink != null) {
+        throw const FormatException('Ambiguous or unsafe backup ZIP entry.');
+      }
+      if (file.isFile) result.addFile(ArchiveFile.bytes(name, file.content));
+    }
+    if (names.isNotEmpty)
+      throw const FormatException('Invalid backup ZIP entries.');
+    return (archive: result, encrypted: encrypted);
+  } on BackupPasswordException {
+    rethrow;
+  } on ArchivePasswordException {
+    throw const BackupPasswordException(wrong: true);
+  } on Object {
+    throw const FormatException('Invalid or unsafe backup ZIP.');
   }
-  return (archive: result, encrypted: encrypted);
+}
+
+String _safeEntryName(String name) {
+  final normalized = name.replaceAll('\\', '/');
+  final relative = normalized.endsWith('/')
+      ? normalized.substring(0, normalized.length - 1)
+      : normalized;
+  final components = relative.split('/');
+  if (components.any(
+    (part) =>
+        part.isEmpty ||
+        part == '.' ||
+        part == '..' ||
+        part.endsWith('.') ||
+        part.endsWith(' ') ||
+        RegExp(r'[\x00-\x1f<>:"|?*]').hasMatch(part) ||
+        RegExp(
+          r'^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)',
+          caseSensitive: false,
+        ).hasMatch(part),
+  )) {
+    throw const FormatException('Unsafe backup ZIP path.');
+  }
+  return relative;
 }

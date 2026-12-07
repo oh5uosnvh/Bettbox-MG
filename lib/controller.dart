@@ -33,6 +33,7 @@ import 'common/archive.dart'
     show BackupPasswordException, decodeBackupArchive, restoreBackupFiles;
 import 'common/common.dart';
 import 'common/dav_client.dart';
+import 'common/flclash_backup.dart';
 import 'common/profile_recovery.dart';
 import 'models/models.dart';
 import 'views/config/network.dart' show showVpnRestartTip;
@@ -67,6 +68,7 @@ class AppController {
   String? _prunedOverlay;
   final Set<String> _updatingProfileIds = {};
   final Lock _bundleLock = Lock();
+  final Lock _recoveryLock = Lock();
   final Set<String> _pendingBundleIds = {};
   final Set<String> _refreshingBundleIds = {};
   int _localNetworkId = 0;
@@ -3347,7 +3349,7 @@ class AppController {
     Future<({Archive archive, bool encrypted})> Function(String? password)
     getArchive,
     BackupScope recoveryOption,
-  ) async {
+  ) => _recoveryLock.synchronized(() async {
     final savedPassword = _ref.read(
       appSettingProvider.select((state) => state.backupPassword),
     );
@@ -3391,7 +3393,7 @@ class AppController {
       _isAutoBackupPending = false;
       _isAutoBackupSuppressed = false;
     }
-  }
+  });
 
   /// Restore data from bytes
   Future<({bool decrypted})?> recoveryData(
@@ -3418,24 +3420,12 @@ class AppController {
     commonPrint.log('Restoring from $path', module: 'Backup');
     return _processRecoveryArchive(
       (password) => Isolate.run(() {
+        final input = InputFileStream(path);
         try {
-          final input = InputFileStream(path);
-          try {
-            final result = decodeBackupArchive(input, password);
-            if (result.archive.files.isNotEmpty) {
-              return result;
-            }
-          } finally {
-            input.close();
-          }
-        } on BackupPasswordException {
-          rethrow;
-        } catch (e) {
-          commonPrint.warn('Decode stream failed: $e', module: 'Backup');
+          return decodeBackupArchive(input, password);
+        } finally {
+          input.closeSync();
         }
-
-        final bytes = File(path).readAsBytesSync();
-        return decodeBackupArchive(InputMemoryStream(bytes), password);
       }),
       recoveryOption,
     );
@@ -3461,9 +3451,71 @@ class AppController {
       // Bettbox backup
       await _recoveryBettboxBackup(archive, recoveryOption, homeDirPath);
     } else {
-      // Legacy backup
-      await _recoveryLegacyBackup(archive, recoveryOption, homeDirPath);
+      final flClash = await Isolate.run(() => readFlClashBackup(archive));
+      if (flClash != null) {
+        await _importFlClashBackup(flClash);
+      } else {
+        await _recoveryLegacyBackup(archive, recoveryOption, homeDirPath);
+      }
     }
+  }
+
+  /// A foreign backup imports profiles only, regardless of the native
+  /// recovery strategy. It must not replace local profiles or app settings.
+  Future<void> _importFlClashBackup(FlClashBackup backup) async {
+    final List<Profile> incoming;
+    try {
+      incoming = backup.profiles
+          .map((profile) => Profile.fromJson(profile.metadata))
+          .toList();
+    } catch (_) {
+      throw const FlClashBackupException(
+        'Invalid FlClash subscription metadata.',
+      );
+    }
+    final directory = Directory(await appPath.profilesPath);
+    final existing = _ref.read(profilesProvider);
+    final install = FlClashInstall.stage(
+      backup,
+      directory,
+      existing.map((p) => p.id),
+      () => utils.uuidV4,
+    );
+    final profiles = [
+      ...existing,
+      for (final profile in incoming)
+        profile.copyWith(id: install.ids[profile.id]!),
+    ];
+    final previousId = _ref.read(currentProfileIdProvider);
+    final activeId =
+        install.ids[backup.activeId] ??
+        existing.getProfile(previousId)?.id ??
+        incoming.map((p) => install.ids[p.id]!).first;
+    // Do not publish a profile or its selection until the new config is saved.
+    // Save failures discard only files created by this import.
+    try {
+      final saved = await preferences.saveConfig(
+        globalState.config.copyWith(
+          profiles: profiles,
+          currentProfileId: activeId,
+        ),
+      );
+      if (!saved)
+        throw const FlClashBackupException(
+          'Could not save imported FlClash profiles.',
+        );
+    } catch (_) {
+      install.rollback();
+      rethrow;
+    }
+    _ref.read(profilesProvider.notifier).value = profiles;
+    _ref.read(currentProfileIdProvider.notifier).value = activeId;
+    await globalState.syncColdStart();
+    if (backup.notices.isNotEmpty) {
+      globalState.showNotifier(backup.notices.join(' '));
+    }
+    // Persist the selected profile, but do not evaluate foreign YAML or
+    // fetch subscriptions automatically as part of archive import.
   }
 
   /// Restore Bettbox

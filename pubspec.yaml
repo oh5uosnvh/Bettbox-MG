@@ -45,7 +45,8 @@ dependencies:
   win32: ^6.0.0
   ffi: ^2.2.0
   re_highlight: ^0.0.3
-  archive: ^4.5.2
+  archive: ^4.7.1
+  sqlite3: 3.7.0
   lpinyin: ^2.0.3
   emoji_regex: ^0.0.5
   hotkey_manager: ^0.2.3
