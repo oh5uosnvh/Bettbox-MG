@@ -1,0 +1,82 @@
+name: Android MG candidate
+on:
+  push:
+    branches: [feat/flclash-mg-port]
+permissions:
+  contents: read
+concurrency:
+  group: android-mg-candidate
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MG_TAGS: no_easytier,no_tailscale,no_zerotier,no_fake_tcp,with_low_memory
+      NDK_VERSION: '28.2.13676358'
+      BUILD_TOOLS: '36.0.0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.11'
+          cache-dependency-path: |
+            core/go.sum
+            core/Clash.Meta/go.sum
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version-file: .fvmrc
+          channel: stable
+      - name: Test core and bridge
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          cd core/Clash.Meta
+          go test -mod=readonly -p 2 -tags "$MG_TAGS" ./common/convert ./config ./adapter ./adapter/outbound ./transport/viewturbo ./transport/ninja ./transport/x365 ./transport/blackstonexhttp ./transport/anytls/...
+          cd ..
+          go test -mod=readonly -p 2 -tags "$MG_TAGS" .
+      - name: Resolve Dart and test migration
+        run: |
+          flutter pub get
+          dart run build_runner build
+          flutter test test/common/flclash_backup_test.dart test/common/profile_recovery_test.dart test/providers/proxies_state_test.dart
+      - name: Install Android toolchain
+        run: |
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?SDK path missing}}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "platforms;android-36" "build-tools;$BUILD_TOOLS"
+          test -d "$sdk/ndk/$NDK_VERSION"
+          echo "ANDROID_NDK=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          echo "ANDROID_BUILD_TOOLS=$sdk/build-tools/$BUILD_TOOLS" >> "$GITHUB_ENV"
+      - name: Build ARM64 Go native core
+        run: dart setup.dart android --arch arm64 --out core-only --core-version "MG-${GITHUB_SHA:0:8}"
+      - name: Build candidate APK
+        env:
+          BETTBOX_MG_CANDIDATE: '1'
+        run: |
+          version="$(ruby -ryaml -e 'puts YAML.load_file("pubspec.yaml").fetch("version").split("+").first')"
+          code="$((120000000 + GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT))"
+          flutter build apk --release --target-platform android-arm64 --build-name "$version-mg.$GITHUB_RUN_NUMBER" --build-number "$code"
+          mkdir candidate
+          apk="candidate/Bettbox-MG-arm64-${GITHUB_SHA:0:8}.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$apk"
+          "$ANDROID_BUILD_TOOLS/aapt2" dump badging "$apk" > candidate/badging.txt
+          rg -q "^package: name='com.appshub.bettbox.mg' versionCode='$code'" candidate/badging.txt
+          "$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs "$apk" > candidate/signature.txt
+          unzip -Z1 "$apk" > candidate/apk-entries.txt
+          rg -q '^lib/arm64-v8a/libmeta\.so$' candidate/apk-entries.txt
+          rg -q '^lib/arm64-v8a/.*sqlite3.*\.so$' candidate/apk-entries.txt
+          printf 'commit=%s\nversion=%s\nversionCode=%s\n' "$GITHUB_SHA" "$version-mg.$GITHUB_RUN_NUMBER" "$code" > candidate/build-info.txt
+          (cd candidate && sha256sum ./*.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-mg-candidate-arm64
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7

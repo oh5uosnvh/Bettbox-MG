@@ -26,7 +26,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.appshub.bettbox"
+        applicationId = if (providers.environmentVariable("BETTBOX_MG_CANDIDATE").orNull == "1") {
+            "com.appshub.bettbox.mg"
+        } else {
+            "com.appshub.bettbox"
+        }
         minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
